@@ -12,6 +12,8 @@ the Microsoft 365 terms. Graph is the supported route.
 Graph only returns *current* presence, with no history, so this app polls it on
 an interval (60 s by default) and stores the results in SQLite.
 
+![Dashboard (simulated data)](docs/screenshot.png)
+
 No third-party packages: Python 3.9+ standard library only.
 
 ## Try it with simulated data
