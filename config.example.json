@@ -1,0 +1,11 @@
+{
+  "tenant_id": "your-tenant-id-or-domain.onmicrosoft.com",
+  "client_id": "00000000-0000-0000-0000-000000000000",
+  "client_secret": "",
+  "poll_interval_seconds": 60,
+  "database": "presence.db",
+  "users": [
+    "alice@contoso.com",
+    "bob@contoso.com"
+  ]
+}

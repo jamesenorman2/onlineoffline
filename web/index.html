@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teams presence</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-0: #f6f6f4; --surface-1: #ffffff; --border: #e3e3e0;
+    --text-primary: #191919; --text-secondary: #666666; --grid: #ececec;
+    --available: #0aac23; --busy: #dc3c3d; --away: #fbb315; --offline: #d6d6d6;
+    --seq-0: #eef5fe; --seq-1: #b6d5f8; --seq-2: #6aabf1; --seq-3: #2370cd; --seq-4: #0e3d7e;
+  }
+  @media (prefers-color-scheme: dark) {
+    .viz-root {
+      color-scheme: dark;
+      --surface-0: #111111; --surface-1: #191919; --border: #2e2e2e;
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #2a2a2a;
+      --offline: #3c3c3c;
+      --seq-0: #1d2633; --seq-1: #0e3d7e; --seq-2: #1b64be; --seq-3: #338ced; --seq-4: #84b9f3;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 0 0 2px; }
+  .sub { color: var(--text-secondary); font-size: 13px; margin: 0 0 12px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 16px 0; }
+  .bar label { color: var(--text-secondary); font-size: 13px; }
+  select, input, button { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--surface-1); color: var(--text-primary); }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px;
+    margin-right: 6px; vertical-align: -1px; background: var(--c); }
+  .banner { background: #fff4d6; color: #5c4300; border: 1px solid #f2d27a; padding: 8px 12px; border-radius: 8px; margin-bottom: 12px; }
+  @media (prefers-color-scheme: dark) { .banner { background: #3a2f10; color: #f7dc94; border-color: #6b5718; } }
+  svg { display: block; width: 100%; overflow: visible; }
+  svg text { fill: var(--text-secondary); font-size: 12px; }
+  svg text.name { fill: var(--text-primary); }
+  .hit:hover { opacity: .8; }
+  #tip { position: fixed; pointer-events: none; background: var(--surface-1); color: var(--text-primary);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px;
+    box-shadow: 0 4px 16px rgba(0,0,0,.15); display: none; z-index: 10; max-width: 260px; }
+  #tip b { display: block; margin-bottom: 2px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 8px; }
+  th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-secondary); font-weight: 500; }
+  details summary { cursor: pointer; color: var(--text-secondary); font-size: 13px; }
+  .empty { color: var(--text-secondary); padding: 24px 0; text-align: center; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <h1>Teams presence</h1>
+  <p class="sub">Online / offline activity from Microsoft Teams presence, collected by this app.</p>
+  <div id="banner"></div>
+
+  <div class="bar">
+    <label>Range <select id="range">
+      <option value="1">Last 24 hours</option>
+      <option value="7" selected>Last 7 days</option>
+      <option value="14">Last 14 days</option>
+      <option value="30">Last 30 days</option>
+    </select></label>
+    <label>Timeline day <input type="date" id="day"></label>
+    <label>Person <select id="person"><option value="">Everyone</option></select></label>
+    <button id="refresh">Refresh</button>
+  </div>
+
+  <div class="legend" style="margin-bottom:12px">
+    <span style="--c:var(--available)">Available</span>
+    <span style="--c:var(--busy)">Busy / Do not disturb</span>
+    <span style="--c:var(--away)">Away / Be right back / Idle</span>
+    <span style="--c:var(--offline)">Offline</span>
+  </div>
+
+  <div class="card">
+    <h2>Daily timeline</h2>
+    <p class="sub" id="timeline-sub">Status across the selected day, in your local time.</p>
+    <div id="timeline"></div>
+  </div>
+
+  <div class="card">
+    <h2>Time in each status</h2>
+    <p class="sub">Hours per person over the selected range. Gaps with no data are not counted.</p>
+    <div id="totals"></div>
+    <details><summary>Show as table</summary><div id="totals-table"></div></details>
+  </div>
+
+  <div class="card">
+    <h2>When people are online</h2>
+    <p class="sub">Share of observed time spent Available or Busy, by hour of day (local time).</p>
+    <div id="heatmap"></div>
+    <div class="legend" id="heat-legend" style="margin-top:8px"></div>
+  </div>
+</div>
+<div id="tip"></div>
+
+<script>
+const STATES = ["available", "busy", "away", "offline"];
+const LABEL = { available: "Available", busy: "Busy", away: "Away", offline: "Offline" };
+const COLOR = s => `var(--${s})`;
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const tzMin = -new Date().getTimezoneOffset();
+let users = [];
+
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function hours(sec) { return (sec / 3600).toFixed(1) + " h"; }
+function fmtTime(ts) { return new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+function nameOf(id) { const u = users.find(u => u.id === id); return u ? u.display_name : id; }
+function visibleUsers() { const p = $("person").value; return p ? users.filter(u => u.id === p) : users; }
+
+const tip = $("tip");
+function showTip(ev, html) {
+  tip.innerHTML = html; tip.style.display = "block";
+  const x = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8);
+  tip.style.left = x + "px"; tip.style.top = (ev.clientY + 14) + "px";
+}
+function bindTip(node, html) {
+  node.addEventListener("mousemove", ev => showTip(ev, html));
+  node.addEventListener("mouseleave", () => tip.style.display = "none");
+}
+
+async function api(path, params) {
+  const q = new URLSearchParams(params).toString();
+  const r = await fetch(`/api/${path}?${q}`);
+  return r.json();
+}
+
+const LEFT = 140;
+function width(container) { return Math.max(container.clientWidth, 480); }
+
+function drawTimeline(intervals, dayStart) {
+  const box = $("timeline"); box.innerHTML = "";
+  const list = visibleUsers();
+  if (!list.length) { box.innerHTML = '<div class="empty">No people tracked yet.</div>'; return; }
+  const W = width(box), rowH = 26, top = 4, H = top + list.length * rowH + 24;
+  const plotW = W - LEFT - 8;
+  const x = ts => LEFT + ((ts - dayStart) / 86400) * plotW;
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H }, box);
+  for (let h = 0; h <= 24; h += 3) {
+    const gx = LEFT + (h / 24) * plotW;
+    el("line", { x1: gx, x2: gx, y1: top, y2: H - 20, stroke: "var(--grid)" }, svg);
+    el("text", { x: gx, y: H - 4, "text-anchor": "middle" }, svg).textContent = String(h).padStart(2, "0") + ":00";
+  }
+  list.forEach((u, i) => {
+    const y = top + i * rowH;
+    const t = el("text", { x: LEFT - 10, y: y + rowH / 2 + 4, "text-anchor": "end", class: "name" }, svg);
+    t.textContent = u.display_name;
+    el("rect", { x: LEFT, y: y + 5, width: plotW, height: rowH - 10, rx: 4, fill: "var(--grid)", opacity: .5 }, svg);
+    intervals.filter(iv => iv.user_id === u.id).forEach(iv => {
+      const x0 = x(iv.start), x1 = x(iv.end), w = Math.max(x1 - x0 - 1, 1);
+      const r = el("rect", { x: x0, y: y + 5, width: w, height: rowH - 10, rx: Math.min(3, w / 2),
+        fill: COLOR(iv.state), class: "hit" }, svg);
+      bindTip(r, `<b>${u.display_name}</b>${LABEL[iv.state]}` +
+        (iv.availability !== LABEL[iv.state] ? ` (${iv.availability})` : "") +
+        (iv.activity ? ` · ${iv.activity}` : "") +
+        `<br>${fmtTime(iv.start)} – ${fmtTime(iv.end)} · ${hours(iv.end - iv.start)}`);
+    });
+  });
+}
+
+function drawTotals(totals) {
+  const box = $("totals"); box.innerHTML = "";
+  const list = visibleUsers();
+  if (!list.length) { box.innerHTML = '<div class="empty">No data.</div>'; $("totals-table").innerHTML = ""; return; }
+  const W = width(box), rowH = 28, H = list.length * rowH + 24, plotW = W - LEFT - 70;
+  const max = Math.max(1, ...list.map(u => STATES.reduce((s, k) => s + ((totals[u.id] || {})[k] || 0), 0)));
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H }, box);
+  list.forEach((u, i) => {
+    const y = i * rowH, tot = totals[u.id] || {};
+    el("text", { x: LEFT - 10, y: y + rowH / 2 + 4, "text-anchor": "end", class: "name" }, svg).textContent = u.display_name;
+    let cx = LEFT;
+    STATES.forEach(s => {
+      const v = tot[s] || 0; if (!v) return;
+      const w = (v / max) * plotW;
+      const r = el("rect", { x: cx, y: y + 6, width: Math.max(w - 2, 1), height: rowH - 12, rx: 3, fill: COLOR(s), class: "hit" }, svg);
+      bindTip(r, `<b>${u.display_name}</b>${LABEL[s]}: ${hours(v)}`);
+      cx += w;
+    });
+    const online = (tot.available || 0) + (tot.busy || 0);
+    el("text", { x: cx + 6, y: y + rowH / 2 + 4 }, svg).textContent = hours(online) + " online";
+  });
+  let html = "<table><tr><th>Person</th>" + STATES.map(s => `<th>${LABEL[s]}</th>`).join("") + "<th>Online total</th></tr>";
+  list.forEach(u => {
+    const t = totals[u.id] || {};
+    html += `<tr><td>${u.display_name}</td>` + STATES.map(s => `<td>${hours(t[s] || 0)}</td>`).join("") +
+      `<td>${hours((t.available || 0) + (t.busy || 0))}</td></tr>`;
+  });
+  $("totals-table").innerHTML = html + "</table>";
+}
+
+const SEQ = ["--seq-0", "--seq-1", "--seq-2", "--seq-3", "--seq-4"];
+const SEQ_LABEL = ["0–20%", "20–40%", "40–60%", "60–80%", "80–100%"];
+function drawHeatmap(online, observed) {
+  const box = $("heatmap"); box.innerHTML = "";
+  const list = visibleUsers();
+  if (!list.length) { box.innerHTML = '<div class="empty">No data.</div>'; return; }
+  const W = width(box), rowH = 26, H = list.length * rowH + 22, cw = (W - LEFT - 8) / 24;
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H }, box);
+  list.forEach((u, i) => {
+    const y = i * rowH;
+    el("text", { x: LEFT - 10, y: y + rowH / 2 + 4, "text-anchor": "end", class: "name" }, svg).textContent = u.display_name;
+    for (let h = 0; h < 24; h++) {
+      const obs = (observed[u.id] || [])[h] || 0, on = (online[u.id] || [])[h] || 0;
+      const share = obs ? on / obs : null;
+      const fill = share === null ? "transparent" : `var(${SEQ[Math.min(4, Math.floor(share * 5))]})`;
+      const r = el("rect", { x: LEFT + h * cw + 1, y: y + 2, width: cw - 2, height: rowH - 4, rx: 3, fill,
+        stroke: share === null ? "var(--grid)" : "none", class: "hit" }, svg);
+      bindTip(r, `<b>${u.display_name}</b>${String(h).padStart(2, "0")}:00–${String(h + 1).padStart(2, "0")}:00<br>` +
+        (share === null ? "No data" : `Online ${(share * 100).toFixed(0)}% of observed time (${hours(on)} of ${hours(obs)})`));
+    }
+  });
+  for (let h = 0; h < 24; h += 3)
+    el("text", { x: LEFT + h * cw + cw / 2, y: H - 4, "text-anchor": "middle" }, svg).textContent = String(h).padStart(2, "0");
+  $("heat-legend").innerHTML = SEQ.map((v, i) => `<span style="--c:var(${v})">${SEQ_LABEL[i]}</span>`).join("") +
+    '<span style="--c:transparent;">Outlined: no data</span>';
+}
+
+function localMidnight(dateStr) { const [y, m, d] = dateStr.split("-").map(Number); return new Date(y, m - 1, d).getTime() / 1000; }
+
+async function load() {
+  const u = await api("users", {});
+  users = u.users;
+  $("banner").innerHTML = u.simulated
+    ? '<div class="banner"><b>Simulated data.</b> This is demo data generated by <code>python app.py demo</code>, not real Teams presence.</div>' : "";
+  const sel = $("person"), cur = sel.value;
+  sel.innerHTML = '<option value="">Everyone</option>' + users.map(x => `<option value="${x.id}">${x.display_name}</option>`).join("");
+  sel.value = cur;
+
+  const now = Date.now() / 1000, days = +$("range").value;
+  const dayStart = localMidnight($("day").value);
+  const [iv, sum] = await Promise.all([
+    api("intervals", { start: dayStart, end: dayStart + 86400 }),
+    api("summary", { start: now - days * 86400, end: now, tz: tzMin }),
+  ]);
+  $("timeline-sub").textContent = `Status on ${new Date(dayStart * 1000).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}, local time. Hover a bar for details.`;
+  drawTimeline(iv.intervals, dayStart);
+  drawTotals(sum.totals);
+  drawHeatmap(sum.hourly_online, sum.hourly_observed);
+}
+
+const today = new Date();
+$("day").value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+["range", "day", "person"].forEach(id => $(id).addEventListener("change", load));
+$("refresh").addEventListener("click", load);
+addEventListener("resize", () => { clearTimeout(window._rz); window._rz = setTimeout(load, 200); });
+setInterval(load, 60000);
+load();
+</script>
+</body>
+</html>
